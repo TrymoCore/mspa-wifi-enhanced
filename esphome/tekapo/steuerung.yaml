@@ -1,0 +1,176 @@
+# Als Paket einbinden. Der Ordner tekapo liegt neben mspa.yaml. Siehe Anleitung.
+external_components:
+  - source: tekapo/components
+    components: [mspa_wifi] 
+uart:
+  - id: uart_box_to_remote
+    rx_pin: GPIO4  # ESP grün  <- Steuerbox
+    tx_pin: GPIO5  # ESP schwarz -> Fernbedienung
+    baud_rate: 9600
+    rx_buffer_size: 512
+
+  - id: uart_remote_to_box
+    rx_pin: GPIO6  # ESP gelb <- Fernbedienung
+    tx_pin: GPIO7  # ESP blau -> Steuerbox
+    baud_rate: 9600
+    rx_buffer_size: 512
+
+mspa_wifi:
+  id: mspa_wifi_1
+  uart_box_to_remote_id: uart_box_to_remote
+  uart_remote_to_box_id: uart_remote_to_box
+  uvc_command: 0x10
+
+  # Sensors
+  water_temperature:
+    id: mspa_water_temperature
+    name: "Temperature"
+    state_class: "measurement"
+    unit_of_measurement: "°C"
+    device_class: "temperature"
+    accuracy_decimals: 1
+
+  # Binary sensors
+  flow_in:
+    name: "Flow In"
+  flow_out:
+    name: "Flow Out"
+
+  flow_error:
+    id: mspa_flow_error
+    name: "Flow Error"
+    device_class: problem
+  flow_data_error:
+    id: mspa_flow_data_error
+    name: "Flow Data Error"
+    device_class: problem
+
+  # Switches
+  filter_pump:
+    id: mspa_filter
+    name: "Filter Pump"
+    on_turn_off:
+      climate.control:
+        id: climate_thermostat
+        mode: "OFF"
+
+  uvc:
+    name: "UVC"
+    id: mspa_uvc_switch
+
+  ozone:
+    name: "Ozone"
+    id: mspa_ozone_switch
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - script.execute: mspa_ozone_auto_off
+    on_turn_off:
+      - script.stop: mspa_ozone_auto_off
+
+  heater:
+    id: mspa_heater
+    name: "Heater"
+
+  bubble:
+    name: "Bubble"
+    id: mspa_bubble
+    on_turn_on:
+      - script.execute: mspa_bubble_auto_off
+    on_turn_off:
+      - script.stop: mspa_bubble_auto_off
+
+  # Number controls
+  target_water_temperature:
+    name: "Target Temperature"
+    id: mpsa_target_temperature
+    min_value: 10
+    # HA-Schieber und gültige 0x04-Pakete der Fernbedienung übernehmen.
+    # Der Betriebsmodus bleibt unverändert. Im Heizmodus regelt der
+    # Thermostat danach auf den neuen Sollwert.
+    on_value:
+      - lambda: |-
+          if (!std::isfinite(x) || x < 10 || x > 40 || std::floor(x) != x) {
+            ESP_LOGW("tekapo", "Sollwert ausserhalb des Bereichs: %.2f", x);
+            return;
+          }
+          if (id(climate_thermostat).target_temperature == x) return;
+          ESP_LOGI("tekapo", "Sollwert -> Pool Controller: %.0f", x);
+          auto call = id(climate_thermostat).make_call();
+          call.set_target_temperature(x);
+          call.perform();
+
+button:
+  - platform: template
+    name: "Reset Error"
+    id: mspa_reset_error
+    icon: mdi:alert-remove-outline
+    on_press:
+      - lambda: id(mspa_wifi_1).reset_fault();
+
+script:
+  - id: mspa_bubble_auto_off
+    mode: restart
+    then:
+      - delay: 300s
+      - switch.turn_off: mspa_bubble
+  - id: mspa_ozone_auto_off
+    mode: restart
+    then:
+      - delay: 7200s
+      - switch.turn_off: mspa_ozone_switch
+
+sensor:
+  - platform: uptime
+    type: seconds
+    name: Uptime Sensor
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    id: int_temp
+
+climate:
+  - platform: thermostat
+    name: "Pool Controller"
+    id: climate_thermostat
+    sensor: mspa_water_temperature
+    min_heating_off_time: 10s
+    min_heating_run_time: 10s
+    min_idle_time: 10s
+    visual:
+      min_temperature: 10
+      max_temperature: 40
+      temperature_step:
+        target_temperature: 1
+        current_temperature: 0.5
+    # Auch beim Wiederherstellen des Sollwerts mit ausgeschalteter Heizung starten.
+    on_control:
+      - lambda: |-
+          if (id(mspa_wifi_1).locked()) x.set_mode(climate::CLIMATE_MODE_OFF);
+          // Auch eine noch auf Durchfluss wartende Heizanforderung löschen.
+          if (x.get_mode().has_value() && *x.get_mode() == climate::CLIMATE_MODE_OFF)
+            id(mspa_wifi_1).set_heater(false);
+    heat_action:
+      - lambda: |-
+          if (!id(mspa_wifi_1).locked() && id(climate_thermostat).mode == climate::CLIMATE_MODE_HEAT)
+            id(mspa_heater).turn_on();
+    idle_action:
+      - switch.turn_off: mspa_heater
+    default_preset: Standby
+    preset:
+      - name: Hibernate
+        default_target_temperature_low: 10
+      - name: Standby
+        default_target_temperature_low: 35
+      - name: Swim
+        default_target_temperature_low: 40
+    # Keine Schreibvorgänge bei wiederholten Isttemperaturmeldungen.
+    target_temperature_change_action:
+      - lambda: |-
+          const float t = id(climate_thermostat).target_temperature;
+          if (!std::isfinite(t) || t < 10 || t > 40 || std::floor(t) != t) {
+            ESP_LOGW("tekapo", "Bitte ganze Grad zwischen 10 und 40 einstellen");
+            return;
+          }
+          if (id(mpsa_target_temperature).has_state() &&
+              id(mpsa_target_temperature).state == t) return;
+          ESP_LOGI("tekapo", "Pool Controller -> Sollwert: %.0f", t);
+          id(mpsa_target_temperature).control(t);
