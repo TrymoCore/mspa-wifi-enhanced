@@ -32,21 +32,14 @@ namespace esphome
                 ESP_LOGI(TAG, "Ozone enable %s", state ? "true" : "false");
                 mspa_->set_ozone(state);
                 break;
-            case MspaSwitchType::JET:
-                ESP_LOGI(TAG, "Jet enable %s", state ? "true" : "false");
-                mspa_->set_jet(state);
-                break;
-            case MspaSwitchType::INFLATE:
-                ESP_LOGI(TAG, "Inflate enable %s", state ? "true" : "false");
-                mspa_->set_inflate(state);
+            case MspaSwitchType::BUBBLE:
+                mspa_->set_bubble(state);
                 break;
             default:
                 break;
             }
 
-            //TODO this should be handled in mspa_wifi component
-            // e.g. trying to set ozone when filter_pump is not enabled should fail
-            this->publish_state(state);
+            // The controller publishes only commands actually sent after interlocks.
         }
 
         void MspaSwitch::dump_config()

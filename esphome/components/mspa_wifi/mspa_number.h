@@ -9,13 +9,6 @@ namespace esphome
 {
   namespace mspa_wifi
   {
-    enum class MspaNumberType
-    {
-      TARGET_TEMP,
-      BUBBLE_SPEED,
-    };
-    typedef void (*set_state_func)();
-
     class MspaNumber : public number::Number, public Component
     {
     public:
@@ -28,12 +21,8 @@ namespace esphome
         mspa_ = mspa;
       }
 
-      void set_type(MspaNumberType type) { type_ = type; }
-
     protected:
-      MspaWifi *mspa_;
-      MspaNumberType type_;
-      float last_value_ = -1;
+      MspaWifi *mspa_{nullptr};
     };
 
   } // namespace mspa_wifi

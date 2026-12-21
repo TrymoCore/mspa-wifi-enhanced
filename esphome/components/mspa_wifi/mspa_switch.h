@@ -16,8 +16,7 @@ namespace esphome
       FILTER,
       UVC,
       OZONE,
-      JET,
-      INFLATE,
+      BUBBLE,
     };
     typedef void (*set_state_func)();
 
